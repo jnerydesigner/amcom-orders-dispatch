@@ -1,10 +1,10 @@
 import csv
-import json
 import random
 import time
+import requests
 from pathlib import Path
 
-def generate_csv(csv_filename, num_orders=200_000):
+def generate_csv(csv_filename, num_orders=10):
     """
     Gera um arquivo CSV com 'num_orders' linhas.
     Cada linha representa um pedido, contendo:
@@ -12,6 +12,11 @@ def generate_csv(csv_filename, num_orders=200_000):
     product1_id, product1_name, product1_unit, product1_price, product1_qtd,
     product2_id, product2_name, product2_unit, product2_price, product2_qtd
     """
+    import os
+    
+    if Path(csv_filename).exists():
+        print(f"ATENÇÃO: '{csv_filename}' já existe. Se quiser recriar, apague ou renomeie.")
+    
     fieldnames = [
         "orderId", "marketId",
         "product1_id", "product1_name", "product1_unit", "product1_price", "product1_qtd",
@@ -23,8 +28,7 @@ def generate_csv(csv_filename, num_orders=200_000):
         writer.writeheader()
         
         for order_id in range(1, num_orders + 1):
-            # Gera dados (pode customizar ou deixar fixo)
-            market_id = random.randint(1, 50)  # Exemplo: marketId varia de 1 a 50
+            market_id = random.randint(1, 50)
             product1_id = random.randint(1, 100)
             product2_id = random.randint(1, 100)
             
@@ -46,24 +50,25 @@ def generate_csv(csv_filename, num_orders=200_000):
             }
             
             writer.writerow(row)
+    
+    print(f"Arquivo CSV '{csv_filename}' gerado com {num_orders} pedidos.")
 
 
-def csv_to_json(csv_filename, json_filename):
+def send_orders_one_by_one(csv_filename, url="http://localhost:8888/orders", interval=1, max_orders=100):
     """
-    Lê o CSV gerado e converte cada linha em um objeto JSON no formato:
-    {
-        "marketId": <marketId>,
-        "products": [
-            {"id": ..., "name": ..., "unit": ..., "price": ..., "qtd": ...},
-            {"id": ..., "name": ..., "unit": ..., "price": ..., "qtd": ...}
-        ]
-    }
-    Salva todos os objetos em um array dentro de 'json_filename'.
+    Lê o CSV e envia cada pedido (1 por requisição) para 'url' via POST,
+    aguardando 'interval' segundos entre cada envio.
+
+    :param csv_filename: Caminho do CSV com os pedidos.
+    :param url: Endpoint para onde enviar os pedidos (padrão: http://localhost:8888/orders).
+    :param interval: Quantos segundos esperar entre cada envio (padrão: 1s).
+    :param max_orders: Quantidade máxima de pedidos a enviar (padrão: 100). Se None, envia todos.
     """
-    orders_json = []
+    count_sent = 0
     
     with open(csv_filename, mode="r", encoding="utf-8") as csv_file:
         reader = csv.DictReader(csv_file)
+        
         for row in reader:
             # Constrói o objeto JSON de cada pedido
             order_obj = {
@@ -85,89 +90,38 @@ def csv_to_json(csv_filename, json_filename):
                     }
                 ]
             }
-            orders_json.append(order_obj)
-    
-    # Salva em formato JSON (array)
-    with open(json_filename, mode="w", encoding="utf-8") as jf:
-        json.dump(orders_json, jf, ensure_ascii=False)
 
-
-def send_to_queue(order):
-    """
-    Função de exemplo para 'enviar' o pedido a uma fila.
-    Aqui, apenas imprimimos o pedido.
-    Substitua pela lógica real de integração com RabbitMQ, Kafka etc.
-    """
-    # Exemplo: printar ou fazer qualquer tratamento
-    print(f"Enviando pedido para a fila: {order}")
-
-
-def dispatch_orders(json_filename, rate=10, max_orders=None):
-    """
-    Lê o arquivo JSON e 'dispara' os pedidos em um intervalo controlado.
-    
-    :param json_filename: caminho do arquivo JSON gerado.
-    :param rate: quantos pedidos por segundo serão enviados.
-    :param max_orders: quantos pedidos no total queremos disparar (None = todos).
-    """
-    with open(json_filename, mode="r", encoding="utf-8") as jf:
-        orders = json.load(jf)
-    
-    if max_orders is not None:
-        orders = orders[:max_orders]
-    
-    # Dispara no ritmo 'rate' pedidos por segundo
-    interval = 1.0  # 1 segundo
-    count = 0
-    batch = []
-    
-    for order in orders:
-        batch.append(order)
-        count += 1
-        
-        # Quando atinge a 'rate', envia e aguarda 1 segundo
-        if count == rate:
-            # Envia pedidos acumulados
-            for o in batch:
-                send_to_queue(o)
+            try:
+                response = requests.post(url, json=order_obj)
+                if 200 <= response.status_code < 300:
+                    print(f"[{count_sent+1}] Pedido enviado com sucesso: {order_obj}")
+                else:
+                    print(f"[{count_sent+1}] Erro ao enviar (status={response.status_code}): {response.text}")
+            except requests.exceptions.RequestException as e:
+                print(f"[{count_sent+1}] Erro de conexão: {e}")
             
-            # Limpa batch e zera contador
-            batch.clear()
-            count = 0
+            count_sent += 1
             
-            # Espera 1 segundo antes de continuar
+            if max_orders is not None and count_sent >= max_orders:
+                break
+            
             time.sleep(interval)
     
-    # Se sobrou algo no batch, envia
-    if batch:
-        for o in batch:
-            send_to_queue(o)
+    print(f"Total de pedidos enviados: {count_sent}")
 
 
 def main():
     csv_file = "orders.csv"
-    json_file = "orders.json"
     
-    # 1. Gera CSV com 200.000 registros
-    print("Gerando CSV com 200.000 registros...")
-    generate_csv(csv_file, num_orders=200)
-    print(f"Arquivo CSV gerado: {csv_file}")
+    generate_csv(csv_file, num_orders=1000)
     
-    # 2. Converte CSV para JSON
-    print("Convertendo CSV para JSON...")
-    csv_to_json(csv_file, json_file)
-    print(f"Arquivo JSON gerado: {json_file}")
-    
-    # 3. Dispara pedidos (exemplo: 10 pedidos/segundo)
-    print("Disparando pedidos para a fila (10 por segundo, apenas 100 pedidos para teste)...")
-    dispatch_orders(json_file, rate=10, max_orders=100)
-    
-    print("Finalizado!")
+    send_orders_one_by_one(
+        csv_filename=csv_file,
+        url="http://localhost:8888/orders",
+        interval=0.1,
+        max_orders=100
+    )
 
 
 if __name__ == "__main__":
-    # Verifica se os arquivos já existem para não sobrescrever (opcional)
-    if Path("orders.csv").exists() or Path("orders.json").exists():
-        print("ATENÇÃO: 'orders.csv' ou 'orders.json' já existem. Se quiser recriar, apague ou renomeie.")
-    
     main()
