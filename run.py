@@ -7,47 +7,37 @@ from pathlib import Path
 def generate_csv(csv_filename, num_orders=10):
     """
     Gera um arquivo CSV com 'num_orders' linhas.
-    Cada linha representa um pedido, contendo:
-    orderId, marketId,
-    product1_id, product1_name, product1_unit, product1_price, product1_qtd,
-    product2_id, product2_name, product2_unit, product2_price, product2_qtd
+    Cada linha representa um pedido com 1 a 5 produtos, contendo:
+    marketId, product_id_1, product_qtd_1, ..., product_id_5, product_qtd_5
     """
-    import os
-    
     if Path(csv_filename).exists():
         print(f"ATENÇÃO: '{csv_filename}' já existe. Se quiser recriar, apague ou renomeie.")
     
-    fieldnames = [
-        "orderId", "marketId",
-        "product1_id", "product1_name", "product1_unit", "product1_price", "product1_qtd",
-        "product2_id", "product2_name", "product2_unit", "product2_price", "product2_qtd"
-    ]
+    # Definindo os nomes dos campos para até 5 produtos
+    fieldnames = ["marketId"]
+    for i in range(1, 6):  # De 1 a 5 produtos
+        fieldnames.extend([f"product_id_{i}", f"product_qtd_{i}"])
     
     with open(csv_filename, mode="w", newline="", encoding="utf-8") as csv_file:
         writer = csv.DictWriter(csv_file, fieldnames=fieldnames)
         writer.writeheader()
         
-        for order_id in range(1, num_orders + 1):
+        for _ in range(num_orders):
             market_id = random.randint(1, 50)
-            product1_id = random.randint(1, 100)
-            product2_id = random.randint(1, 100)
+            num_products = random.randint(1, 5)  # Número aleatório de produtos (1 a 5)
             
-            row = {
-                "orderId": order_id,
-                "marketId": market_id,
-                
-                "product1_id": product1_id,
-                "product1_name": f"Cerveja_{product1_id}",
-                "product1_unit": "cx",
-                "product1_price": f"{random.uniform(10, 25):.2f}",
-                "product1_qtd": random.randint(1, 10),
-                
-                "product2_id": product2_id,
-                "product2_name": f"Cerveja_{product2_id}",
-                "product2_unit": "cx",
-                "product2_price": f"{random.uniform(10, 25):.2f}",
-                "product2_qtd": random.randint(1, 10),
-            }
+            # Gera produtos com IDs únicos
+            product_ids = random.sample(range(1, 11), num_products)  # IDs de 1 a 10, sem repetição
+            row = {"marketId": market_id}
+            
+            # Preenche os campos dos produtos gerados
+            for i in range(5):  # Sempre 5 pares de colunas, preenchendo apenas os necessários
+                if i < num_products:
+                    row[f"product_id_{i+1}"] = product_ids[i]
+                    row[f"product_qtd_{i+1}"] = random.randint(1, 10)
+                else:
+                    row[f"product_id_{i+1}"] = ""  # Campos vazios para produtos não utilizados
+                    row[f"product_qtd_{i+1}"] = ""
             
             writer.writerow(row)
     
@@ -58,11 +48,6 @@ def send_orders_one_by_one(csv_filename, url="http://localhost:8888/orders", int
     """
     Lê o CSV e envia cada pedido (1 por requisição) para 'url' via POST,
     aguardando 'interval' segundos entre cada envio.
-
-    :param csv_filename: Caminho do CSV com os pedidos.
-    :param url: Endpoint para onde enviar os pedidos (padrão: http://localhost:8888/orders).
-    :param interval: Quantos segundos esperar entre cada envio (padrão: 1s).
-    :param max_orders: Quantidade máxima de pedidos a enviar (padrão: 100). Se None, envia todos.
     """
     count_sent = 0
     
@@ -70,25 +55,20 @@ def send_orders_one_by_one(csv_filename, url="http://localhost:8888/orders", int
         reader = csv.DictReader(csv_file)
         
         for row in reader:
-            # Constrói o objeto JSON de cada pedido
+            # Constrói a lista de produtos dinamicamente
+            products = []
+            for i in range(1, 6):  # Verifica os 5 possíveis produtos
+                product_id = row[f"product_id_{i}"]
+                product_qtd = row[f"product_qtd_{i}"]
+                if product_id and product_qtd:  # Só adiciona se ambos estiverem preenchidos
+                    products.append({
+                        "id": int(product_id),
+                        "qtd": int(product_qtd)
+                    })
+            
             order_obj = {
                 "marketId": int(row["marketId"]),
-                "products": [
-                    {
-                        "id": int(row["product1_id"]),
-                        "name": row["product1_name"],
-                        "unit": row["product1_unit"],
-                        "price": row["product1_price"],
-                        "qtd": int(row["product1_qtd"])
-                    },
-                    {
-                        "id": int(row["product2_id"]),
-                        "name": row["product2_name"],
-                        "unit": row["product2_unit"],
-                        "price": row["product2_price"],
-                        "qtd": int(row["product2_qtd"])
-                    }
-                ]
+                "products": products
             }
 
             try:
@@ -112,14 +92,15 @@ def send_orders_one_by_one(csv_filename, url="http://localhost:8888/orders", int
 
 def main():
     csv_file = "orders.csv"
+    order_request_time =20000
     
-    generate_csv(csv_file, num_orders=1000)
+    generate_csv(csv_file, num_orders=order_request_time)
     
     send_orders_one_by_one(
         csv_filename=csv_file,
-        url="http://localhost:8888/orders",
+        url="http://localhost:8888/orders/cache",
         interval=0.1,
-        max_orders=100
+        max_orders=order_request_time
     )
 
 
